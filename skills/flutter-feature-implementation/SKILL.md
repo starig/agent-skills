@@ -1,11 +1,11 @@
 ---
 name: flutter-feature-implementation
-description: Implement or modify Flutter features in sporta_mobile using the project's existing data, domain, Cubit, UI, dependency-injection, and testing conventions. Use for screens, backend endpoints, repositories, DTO/entity mapping, state handling, and routing. Do not use for infrastructure-only changes unrelated to Flutter feature code.
+description: Implement or modify Flutter features in compi_mobile using the project's existing data, domain, Cubit, UI, dependency-injection, and testing conventions. Use for screens, backend endpoints, repositories, DTO/entity mapping, state handling, and routing. Do not use for infrastructure-only changes unrelated to Flutter feature code.
 ---
 
 # Flutter Feature Implementation
 
-Implement features by extending the closest existing project pattern. Treat `my_feed` and `videos` as useful references, but inspect the domain nearest to the task before deciding where code belongs.
+Implement features by extending the closest existing project pattern. Use the catalog as the reference for feature layout, Cubit, and dependency injection.
 
 ## Core rules
 
@@ -46,15 +46,20 @@ lib/domain/videos/
   use_cases/get_videos_use_case.dart
 ```
 
-Typical feature structure:
+Use this feature structure:
 
 ```text
-lib/features/videos/
-  bloc/videos_cubit.dart
-  bloc/videos_state.dart
-  view/videos_view.dart
-  videos.dart
+lib/features/
+  <feature>/
+    bloc/
+      <feature>_cubit.dart
+      <feature>_state.dart
+    view/
+      <feature>_view.dart
+  <feature>.dart
 ```
+
+Keep the public entry point at `lib/features/<feature>.dart`, beside the feature directory. Export the public view there and use that entry point from outside the feature. Keep additional screens and UI components in `view/`. The Cubit and its immutable state live in separate files under `bloc/`.
 
 ## Choosing a domain
 
@@ -158,7 +163,9 @@ abstract class VideosDataSource {
 
 @injectable
 class VideosRemoteDataSource implements VideosDataSource {
-  final VideosApiClient _apiClient = VideosApiClient(getIt<Dio>());
+  VideosRemoteDataSource(Dio dio) : _apiClient = VideosApiClient(dio);
+
+  final VideosApiClient _apiClient;
 
   @override
   Future<VideosResponseDto> getVideos(GetVideosRequestDto body) async {
@@ -167,7 +174,7 @@ class VideosRemoteDataSource implements VideosDataSource {
 }
 ```
 
-Existing remote data sources construct their Retrofit client from `getIt<Dio>()`. Follow that pattern unless the task explicitly changes dependency ownership across the project.
+Inject the shared `Dio` via the constructor. The class that performs the remote requests constructs its Retrofit client from this instance.
 
 The project does not currently establish a local-data-source convention. If a feature needs local storage, inspect the relevant storage services first and introduce the smallest structure consistent with the remote naming style. Do not create speculative local abstractions.
 
@@ -232,8 +239,8 @@ Features consume domain entities and use cases. They must not import `lib/data`.
 
 ## Cubit and state
 
-- Use the existing Cubit pattern and annotate Cubits with `@injectable`.
-- Inject use cases, not repositories or data sources.
+- Use `Cubit` from `flutter_bloc` for feature state management. Create screen-scoped Cubits with `BlocProvider` and render their state with `BlocBuilder`.
+- Pass domain operations into the Cubit. A screen can supply runtime arguments or a callback when it creates the Cubit.
 - Use one immutable state class representing the complete screen state.
 - Represent loading, error, empty, pagination, and completion states with explicit fields.
 - Update state through `copyWith()`.
@@ -252,20 +259,21 @@ Features consume domain entities and use cases. They must not import `lib/data`.
 - Consider long content, keyboard overlap, scrolling, and small screens.
 - Put meaningful reusable or independently readable widgets in their own snake_case files. Do not extract trivial layout fragments merely to reduce file length.
 - Widget-returning helper methods such as `_build`, `_buildHeader`, `buildWidget`, or `buildAdaptiveLayout` are a prohibited UI anti-pattern. Keep layout inline in `build()` or the framework's builder callbacks. When extraction is justified, create a separate `StatelessWidget` or `StatefulWidget` with its own `build()` override; do not extract layout into a method or function.
-- Use the existing `go_router` setup and preserve back navigation and arguments.
+- Follow the existing navigation setup and preserve back navigation and arguments.
 
 # Dependency injection and generated code
 
-Use the existing Injectable registrations:
+Use Injectable with GetIt for application dependencies. The composition root calls `configureDependencies()` from `lib/di/di.dart` and passes resolved dependencies into the app by constructor.
 
-- `@injectable` for remote data sources, use cases, and Cubits.
-- `@Injectable(as: SomeRepository)` for repository implementations.
-- Retrofit API clients are currently created by remote data sources rather than registered independently.
+- Register the shared `Dio` as a lazy singleton in the Injectable module in `lib/di/network_module.dart`. Configure its base URL, timeouts, and shared interceptors there. Keep `main.dart` focused on configuring the container and starting the app.
+- Use constructor injection for repositories and data sources. Register repository implementations against their domain interfaces with `@Injectable(as: SomeRepository)` or `@LazySingleton(as: SomeRepository)` according to their lifetime.
+- Register use cases with `@injectable`. Register a Cubit as a factory when Injectable can supply its dependencies. Keep callback-based Cubits scoped to the screen that supplies the callback.
+- In widget tests that exercise the real wiring, pass an isolated `GetIt.asNewInstance()` to `configureDependencies()` and reset it after the test.
 
 After changing Retrofit declarations, `json_serializable` models, or Injectable registrations, regenerate code:
 
 ```bash
-dart run build_runner build --delete-conflicting-outputs
+dart run build_runner build
 ```
 
 Do not edit generated `.g.dart` or `di.config.dart` files manually.
